@@ -4,7 +4,9 @@ enabled=$(uci -q get tailscale.settings.enabled)
 
 if [ "$ACTION" = "ifup" ] && [ "$enabled" = "1" ]; then
     [ "$INTERFACE" = "loopback" ] && exit 0
-    /usr/bin/gl_tailscale restart &
+    # refresh, not restart: keeps tailscaled and the firewall running and
+    # re-applies routes only when an address or setting changed
+    /usr/bin/gl_tailscale refresh &
 elif [ "$enabled" = "0" ]; then
     /etc/init.d/tailscale stop &
 fi

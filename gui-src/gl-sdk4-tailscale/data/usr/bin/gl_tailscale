@@ -6,6 +6,7 @@ action="$1"
 # optional: `restart <authkey>` logs in with a pre-generated key on this `up`
 authkey="$2"
 TS_POLICY_ROUTE=/tmp/ts_policy_route
+TS_APPLIED_INPUTS=/tmp/ts_applied_inputs
 TS_FIREWALL_SECTION=gltailscale
 TAILSCALE_ROUTE_TABLE=52
 TAILSCALE_DNS_SERVER="100.100.100.100"
@@ -142,7 +143,8 @@ add_exit_node_rule()
 add_ts_fw_rule()
 {
     if [ -f /etc/firewall.tailscale.sh ]; then
-        /etc/firewall.tailscale.sh &
+        # 9>&-: background jobs must not hold the apply lock (see below)
+        /etc/firewall.tailscale.sh 9>&- &
     fi
 }
 
@@ -179,7 +181,7 @@ start_dns_poller() {
         done
 
         rm -f "$pid_file"
-    } &
+    } 9>&- &
 
     echo $! > "$pid_file"
 }
@@ -244,7 +246,67 @@ modify_dns_resolv()
     fi
 }
 
-if [ "$action" = "restart" ];then
+# Everything the apply below reads that can change without the panel calling
+# `restart`: the settings and the LAN/WAN/guest/iot addresses
+apply_inputs()
+{
+    local iface
+    uci -q show tailscale | grep -v '\.original_domain='
+    uci -q get glconfig.general.mode
+    uci -q get network.lan.ipaddr
+    uci -q get network.lan.netmask
+    # an interface that doesn't exist gives no JSON and an empty address
+    for iface in wan secondwan usbwan wwan tethering guest iot; do
+        echo $iface $(uci -q get network.$iface.disabled) \
+            $(ubus call network.interface.$iface status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' -e '@["ipv4-address"][0].mask' 2>/dev/null)
+    done
+}
+
+# Saved with the tailscaled PID as the apply left it (running, or stopped
+# outside router mode): a respawned tailscaled has lost the tailscale0 MTU, so
+# a new PID re-applies too
+save_applied()
+{
+    { echo "$inputs"; echo tailscaled $(pidof tailscaled); } > $TS_APPLIED_INPUTS
+}
+
+# The policy rules and the MagicDNS forward the last apply installed are still
+# there. If another script removed them, the next ifup re-applies.
+applied_state_present()
+{
+    local rules line
+    [ -f $TS_POLICY_ROUTE ] || return 0
+    rules=$(/sbin/ip rule)
+    echo "$rules" | grep -qF "to $TAILSCALE_DNS_SERVER lookup $TAILSCALE_ROUTE_TABLE" || return 1
+    while read line; do
+        [ -n "$line" ] || continue
+        # stored as `ip rule add` arguments; `ip rule` prints "lookup" and no prio
+        line=$(echo "$line" | sed 's/ prio [0-9]*$//; s/ table main$/ lookup main/')
+        echo "$rules" | grep -qF "$line" || return 1
+    done < $TS_POLICY_ROUTE
+    grep -q "ts.net/100.100.100.100" /etc/dnsmasq.conf
+}
+
+if [ "$action" = "restart" ] || [ "$action" = "refresh" ]; then
+    # One apply at a time: a Wi-Fi reload brings several interfaces up within
+    # seconds. Background jobs below close fd 9 so they don't keep the lock.
+    exec 9>/tmp/gl_tailscale.lock
+    command -v flock >/dev/null && flock 9
+fi
+
+# `refresh` is what the iface hotplug runs on every ifup. It used to run
+# `restart`, which restarted tailscaled (the node dropped off the tailnet, for
+# minutes on a flaky uplink) and, with lan_gateway on, the firewall, on every
+# Wi-Fi reconnect. tailscaled follows link changes itself; what an ifup can
+# change here is an address behind the policy rules and advertised routes. So
+# re-apply only when an input changed or an installed rule is gone, and never
+# restart a running tailscaled.
+if [ "$action" = "refresh" ] && applied_state_present &&
+    [ "$(apply_inputs; echo tailscaled $(pidof tailscaled))" = "$(cat $TS_APPLIED_INPUTS 2>/dev/null)" ]; then
+    exit 0
+fi
+
+if [ "$action" = "restart" ] || [ "$action" = "refresh" ];then
     apply_keep_on_upgrade
 
     # Gate on a tailscaled binary being present (this feed's opkg package OR the
@@ -261,18 +323,26 @@ if [ "$action" = "restart" ];then
         sleep 1
     done
 
-    /etc/init.d/tailscale restart
+    if [ "$action" = "restart" ] || ! pidof tailscaled >/dev/null; then
+        /etc/init.d/tailscale restart
+    fi
+    inputs=$(apply_inputs)
 
     del_policy_route
     add_ts_fw_rule
 
+    # Restart the firewall only when masq changes: a refresh after a network
+    # change runs this too, and a firewall restart reloads every rule
     masq=$(uci -q get tailscale.settings.lan_gateway)
+    cur_masq=$(uci -q get firewall.tailscale0.masq)
     if [ "$masq" = "1" ]; then
-        uci set firewall.tailscale0.masq='1'
-        uci commit firewall
-        /etc/init.d/firewall restart
+        if [ "$cur_masq" != "1" ]; then
+            uci set firewall.tailscale0.masq='1'
+            uci commit firewall
+            /etc/init.d/firewall restart
+        fi
     else
-        if uci get firewall.tailscale0.masq >/dev/null 2>&1; then
+        if [ -n "$cur_masq" ] && [ "$cur_masq" != "0" ]; then
             uci set firewall.tailscale0.masq='0'
             uci commit firewall
             /etc/init.d/firewall restart
@@ -283,6 +353,7 @@ if [ "$action" = "restart" ];then
     if [ "$sys_mode" != "router" ]; then
         /etc/init.d/tailscale stop
         modify_dns_resolv 0
+        save_applied
         exit 0
     fi
 
@@ -416,10 +487,14 @@ if [ "$action" = "restart" ];then
         else
             timeout 10 /usr/sbin/tailscale up --reset --accept-routes $param --timeout 3s --accept-dns=false > /dev/null
         fi
+        up_rc=$?
         apply_tailscale_mtu
     else
         /etc/init.d/tailscale stop
     fi
 
     modify_dns_resolv $enabled
+
+    # A failed `up` (not logged in, no network yet) is retried on the next ifup
+    [ "${up_rc:-0}" = "0" ] && save_applied
 fi
