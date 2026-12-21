@@ -7,7 +7,7 @@ Base URL: `https://digitalcybersoft.github.io/glinet-tailscale-feed`
 The installer auto-detects your arch, checks free flash, and picks full vs `-micro`:
 ```sh
 curl -fsSL https://digitalcybersoft.github.io/glinet-tailscale-feed/setup.sh -o /tmp/setup.sh
-sh /tmp/setup.sh --dry-run     # inspect only — changes NOTHING on the device
+sh /tmp/setup.sh --dry-run     # inspect only; installs nothing, leaves nothing behind
 sh /tmp/setup.sh               # do it
 ```
 Flags: `--dry-run`/`-n` (inspect only), `--micro` (force small build), `--full` (force full build).

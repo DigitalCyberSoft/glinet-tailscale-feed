@@ -20,13 +20,14 @@ as [Headscale](https://headscale.net/)**.
 
 | Package | Version | Download | Purpose |
 |---|---|---|---|
-| `tailscale` | current stable | ~8.2MB | Current tailscaled+CLI, one binary. Full features (incl. netstack). |
-| `tailscale-micro` | current stable, `-micro` | ~5.6MB | Size-minimized: drops netstack/gVisor only. Keeps DNS, subnet-router and exit-node (kernel-TUN routing). Built for all 7 arches. Conflicts with `tailscale`. |
+| `tailscale` | current stable | ~13-14MB | Current tailscaled+CLI, one binary. Full features (incl. netstack). |
+| `tailscale-micro` | current stable, `-micro` | ~5.2-5.5MB | Size-minimized: drops netstack/gVisor only. Keeps DNS, subnet-router and exit-node (kernel-TUN routing). Built for all 7 arches. Conflicts with `tailscale`. |
+| `gl-sdk4-tailscale` | 1:1.3.6-1 | ~21KB | GL backend: init, rpcd handler, firewall/hotplug, `gl_tailscale`. |
+| `gl-sdk4-ui-tailscaleview` | 1:1.2.0-1 | ~27KB | The admin-UI Tailscale panel (menu + web view + i18n). |
+| `gl-sdk4-tailscale-mullvad` | 0.1.8-1 | ~13KB | Mullvad exit-node picker inside the panel: country (flag) → city selects, active-node indicator, live switching. Verified end-to-end on a GL-XE3000. Needs the Tailscale Mullvad add-on and a device slot for the router (see the source repo README for the ACL/tag gotchas). Source + docs: [glinet-tailscale-mullvad](https://github.com/DigitalCyberSoft/glinet-tailscale-mullvad). |
 
-Versions track upstream Tailscale stable and are rebuilt automatically (see [Automatic updates](#automatic-updates)); the sizes above are approximate.
-| `gl-sdk4-tailscale` | git-2025.115 | ~7KB | GL backend: init, rpcd handler, firewall/hotplug, `gl_tailscale`. |
-| `gl-sdk4-ui-tailscaleview` | git-2025.244 | ~18KB | The admin-UI Tailscale panel (menu + web view + i18n). |
-| `gl-sdk4-tailscale-mullvad` | 0.1.6 | ~13KB | Mullvad exit-node picker inside the panel: country (flag) → city selects, active-node indicator, live switching. Verified end-to-end on a GL-XE3000. Needs the Tailscale Mullvad add-on and a device slot for the router (see the source repo README for the ACL/tag gotchas). Source + docs: [glinet-tailscale-mullvad](https://github.com/DigitalCyberSoft/glinet-tailscale-mullvad). |
+The `tailscale` builds track upstream stable and are rebuilt automatically (see [Automatic updates](#automatic-updates)).
+Sizes are approximate; each arch's `Packages` index has the exact versions.
 
 The two `gl-sdk4-*` packages were extracted from GL's own XE3000 firmware image (they are
 architecture-independent shell/Lua/JS — no compiled code) and repackaged for `mips_24kc`.
@@ -57,7 +58,7 @@ to install.
 Easiest — the script auto-detects arch, checks free space, and picks full vs `-micro`:
 
 ```sh
-# inspect only, changes nothing:
+# inspect only; installs nothing, leaves nothing behind:
 curl -fsSL https://digitalcybersoft.github.io/glinet-tailscale-feed/setup.sh | sh -s -- --dry-run
 # install:
 curl -fsSL https://digitalcybersoft.github.io/glinet-tailscale-feed/setup.sh | sh
@@ -71,6 +72,9 @@ curl -fsSL https://digitalcybersoft.github.io/glinet-tailscale-feed/setup.sh -o 
 sh /tmp/setup.sh --dry-run     # or --full / --micro to force a tier
 sh /tmp/setup.sh
 ```
+
+If another opkg is running (GL's Plug-ins page, a second shell), the script names that process and
+waits up to two minutes for it to finish, instead of failing.
 
 Manual equivalent:
 
@@ -108,8 +112,17 @@ device, so treat this as a recognition aid, not a lookup table):
 | Arch | Low-resource GL models |
 |---|---|
 | `mips_24kc` (ath79) | GL-E750 / E750V2 (Mudi), GL-AR750 (Creta), GL-AR750S (Slate), GL-AR300M / AR300M16 (Shadow), GL-AR300M-Lite, GL-X750 (Spitz), GL-USB150 (Microuter) |
-| `mipsel_24kc` (ramips) | GL-MT300N-V2 (Mango, 16 MB flash / 128 MB RAM), GL-MT300A, GL-SFT1200 (Opal), GL-MT1300 (Beryl, 256 MB RAM) |
+| `mipsel_24kc` (ramips) | GL-MT300N-V2 (Mango, 16 MB flash / 128 MB RAM), GL-MT300A, GL-SFT1200 (Opal), GL-MT1300 (Beryl, 256 MB RAM / 32 MB NOR flash) |
 | `arm_cortex-a7` (ipq40xx) | GL-B1300 (Convexa-B), GL-A1300 (Slate Plus) — 256 MB RAM, so `setup.sh` defaults these to `-micro` too |
+
+**Small NOR flash (jffs2 overlay).** jffs2 compresses, but opkg's free-space check and `setup.sh`'s
+size estimates count the uncompressed size, about 15.5 MB for `tailscale-micro`. That is more than the
+whole ~15 MB overlay of a 32 MB NOR GL-MT1300, yet the binary takes about 6 MB there. So when a build
+doesn't fit a jffs2 overlay uncompressed, `setup.sh` measures it: it copies the package's files onto
+the overlay, reads `df` and deletes them. If the measured size plus 2 MB headroom fits, it installs
+with `opkg --force-space`, which skips only opkg's free-space check. `--dry-run` measures the same way
+and leaves nothing behind. Installing by hand on such a device needs `--force-space` too; let
+`setup.sh` do it, since it checks the real size first.
 
 If even `-micro` will not fit the internal flash, `setup.sh` detects attached USB/SD and points you at
 extroot (per-package relocation does not work — `tailscaled` lives at a fixed absolute path). You can
@@ -120,9 +133,14 @@ also install to a mounted `sd` dest manually: `opkg install -d sd ...` with an `
 - Verified: binaries are ELF32 big-endian MIPS32 **soft-float**, run under qemu (`tailscale version`,
   `up --help`); GUI packages contain no ELF; e750 firmware 4.8.5 has the `oui-httpd`/`menu.d`/`libuci-lua`/
   `coreutils-timeout` framework the panel needs; served files match their index SHA256.
-- NOT verified on real hardware for every arch. The GUI view JS is GL 4.8.3-built; the e750 should be
-  on 4.8.x. `tailscale-micro` omits netstack (userspace TCP/IP) only; it keeps DNS and does subnet /
-  exit-node routing through the kernel TUN. On low-RAM boxes `-micro` is the safer build, not a fallback.
+- Verified on a GL-MT1300 (GL 4.3.31, OpenWrt 22.03.4, `mipsel_24kc`, 32 MB NOR), 2026-12-21: the
+  published `setup.sh` measured `tailscale-micro` at 6,104 KB on the 15,272 KB-free jffs2 overlay,
+  installed it with `--force-space` along with both panel packages, and left 9,016 KB free.
+  `tailscaled` runs, and the panel renders under Applications -> Tailscale with its RPCs answering.
+- NOT verified on real hardware for every arch. The GUI view JS is GL 4.8.3-built and renders on
+  GL 4.3.31 (the MT1300 above). `tailscale-micro` omits netstack (userspace TCP/IP) only; it keeps
+  DNS and does subnet / exit-node routing through the kernel TUN. On low-RAM boxes `-micro` is the
+  safer build, not a fallback.
 
 ## Automatic updates
 The feed rebuilds itself. A GitHub Actions workflow (`.github/workflows/build-feed.yml`) checks the
