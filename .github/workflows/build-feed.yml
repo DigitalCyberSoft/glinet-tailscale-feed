@@ -2,9 +2,12 @@ name: build-feed
 
 # Fully automated: rebuild tailscale for every GL arch when a new stable is
 # released, store each version as a GitHub Release, and publish the opkg feed
-# (newest 7 versions) to GitHub Pages. No manual steps.
+# (newest 7 versions) to GitHub Pages. No manual steps. Every push to main also
+# republishes the site, so it always serves what main has.
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '17 6 * * *'        # daily
   workflow_dispatch:
@@ -93,7 +96,7 @@ jobs:
 
   publish:
     needs: [resolve, build]
-    # run after a build, or on a schedule tick where build was skipped (re-assemble)
+    # run after a build, or when build was skipped (push, schedule tick, dispatch): re-assemble
     if: always() && needs.resolve.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
     environment:

@@ -147,7 +147,8 @@ The feed rebuilds itself. A GitHub Actions workflow (`.github/workflows/build-fe
 upstream `tailscale/tailscale` tags on a schedule, takes the newest **stable** release (even minor
 version), and if that version has no build yet it cross-compiles every arch (full + `-micro`),
 publishes the ipks as a GitHub Release, and redeploys the Pages feed (keeping the newest 7 versions).
-No manual step is involved; `workflow_dispatch` allows a manual run or a forced rebuild.
+No manual step is involved; `workflow_dispatch` allows a manual run or a forced rebuild. Every push
+to `main` also runs it and redeploys the site, so the feed always serves what `main` has.
 
 On the device, run **`glits-update`** (not plain `opkg update`, which drops this unsigned feed) then
 `opkg install --force-signature tailscale` (or `tailscale-micro`) to pull the newest build.
