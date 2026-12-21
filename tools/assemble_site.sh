@@ -10,7 +10,7 @@ SITE="${1:?usage: assemble_site.sh <output-site-dir>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLS="$ROOT/tools"
 KEEP="${KEEP:-7}"
-ARCHES="mips_24kc mipsel_24kc arm_cortex-a7 arm_cortex-a7_neon-vfpv4 arm_cortex-a15_neon-vfpv4 arm_cortex-a9_vfpv3-d16 aarch64_cortex-a53"
+ARCHES="mips_24kc mipsel_24kc arm_cortex-a7 arm_cortex-a7_neon-vfpv4 arm_cortex-a15_neon-vfpv4 arm_cortex-a9_vfpv3-d16 aarch64_cortex-a53 aarch64_cortex-a53_neon-vfpv4"
 
 rm -rf "$SITE"; mkdir -p "$SITE"
 

@@ -103,6 +103,7 @@ examples. Always confirm with `opkg print-architecture`.
 | `arm_cortex-a15_neon-vfpv4` | Qualcomm IPQ806x | little-endian, VFPv4 | IPQ806x-based units |
 | `arm_cortex-a9_vfpv3-d16` | Marvell Armada 38x (mvebu) | little-endian, VFPv3 | Armada-based units |
 | `aarch64_cortex-a53` | MediaTek MT7981/MT7986 (filogic), Qualcomm IPQ60xx/IPQ807x | 64-bit | GL-MT3000 (Beryl AX), MT6000 (Flint 2), AX1800 (Flint), AXT1800 (Slate AX), MT2500 (Brume 2), X3000 (Spitz AX), XE3000 (Puli AX) |
+| `aarch64_cortex-a53_neon-vfpv4` | Qualcomm IPQ60xx on GL firmware 4.8.x | 64-bit | same as above if `opkg print-architecture` shows this string (seen on AXT1800 Slate AX, fw 4.8.2) |
 
 Notes:
 - The four ARM rows share **one** binary (Go `GOARM=7`, uses D0–D15 so it is valid on VFPv3-d16 and

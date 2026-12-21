@@ -118,6 +118,7 @@ pack arm_cortex-a7_neon-vfpv4  "$OUT/bin/tailscaled-arm"    tailscale
 pack arm_cortex-a15_neon-vfpv4 "$OUT/bin/tailscaled-arm"    tailscale
 pack arm_cortex-a9_vfpv3-d16   "$OUT/bin/tailscaled-arm"    tailscale
 pack aarch64_cortex-a53        "$OUT/bin/tailscaled-arm64"  tailscale
+pack aarch64_cortex-a53_neon-vfpv4 "$OUT/bin/tailscaled-arm64" tailscale
 # micro for every arch: strictly smaller and lower-RAM (no netstack/gVisor). A GL
 # router does subnet routing via the kernel TUN, so micro runs on every target; it
 # is the safe build on low-RAM boxes (128MB e750/mango/ar750) where full+netstack
@@ -130,6 +131,7 @@ pack arm_cortex-a7_neon-vfpv4  "$OUT/bin/tailscaled-micro-arm"    tailscale-micr
 pack arm_cortex-a15_neon-vfpv4 "$OUT/bin/tailscaled-micro-arm"    tailscale-micro
 pack arm_cortex-a9_vfpv3-d16   "$OUT/bin/tailscaled-micro-arm"    tailscale-micro
 pack aarch64_cortex-a53        "$OUT/bin/tailscaled-micro-arm64"  tailscale-micro
+pack aarch64_cortex-a53_neon-vfpv4 "$OUT/bin/tailscaled-micro-arm64" tailscale-micro
 
 echo ">>> done. ipks:"
 find "$OUT" -name '*.ipk' -printf '  %p  %s bytes\n' | sort

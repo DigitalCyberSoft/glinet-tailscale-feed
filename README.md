@@ -6,7 +6,7 @@ Self-hosted opkg feed that restores **Tailscale + the GL.iNet admin-UI Tailscale
 GL.iNet **GL-E750 / GL-E750V2 (Mudi / Mudi V2)** and other `ath79 / mips_24kc` (QCA95xx) routers,
 after GL.iNet stopped shipping it.
 
-Built for **seven** GL architectures (see the table below); GL-E750/E750V2 = QCA9533 / ath79 / `mips_24kc`.
+Built for **eight** GL architectures (see the table below); GL-E750/E750V2 = QCA9533 / ath79 / `mips_24kc`.
 
 ![GL.iNet admin panel: Tailscale page, showing the restored panel plus the "Allow LAN Devices to Use Tailscale" and "Advertise as Exit Node" toggles this feed adds.](glinet-tailscale-panel.png)
 
@@ -21,7 +21,7 @@ as [Headscale](https://headscale.net/)**.
 | Package | Version | Download | Purpose |
 |---|---|---|---|
 | `tailscale` | current stable | ~13-14MB | Current tailscaled+CLI, one binary. Full features (incl. netstack). |
-| `tailscale-micro` | current stable, `-micro` | ~5.2-5.5MB | Size-minimized: drops netstack/gVisor only. Keeps DNS, subnet-router and exit-node (kernel-TUN routing). Built for all 7 arches. Conflicts with `tailscale`. |
+| `tailscale-micro` | current stable, `-micro` | ~5.2-5.5MB | Size-minimized: drops netstack/gVisor only. Keeps DNS, subnet-router and exit-node (kernel-TUN routing). Built for all 8 arches. Conflicts with `tailscale`. |
 | `gl-sdk4-tailscale` | 1:1.3.6-1 | ~21KB | GL backend: init, rpcd handler, firewall/hotplug, `gl_tailscale`. |
 | `gl-sdk4-ui-tailscaleview` | 1:1.2.0-1 | ~27KB | The admin-UI Tailscale panel (menu + web view + i18n). |
 | `gl-sdk4-tailscale-mullvad` | 0.1.8-1 | ~13KB | Mullvad exit-node picker inside the panel: country (flag) → city selects, active-node indicator, live switching. Verified end-to-end on a GL-XE3000. Needs the Tailscale Mullvad add-on and a device slot for the router (see the source repo README for the ACL/tag gotchas). Source + docs: [glinet-tailscale-mullvad](https://github.com/DigitalCyberSoft/glinet-tailscale-mullvad). |
@@ -46,10 +46,10 @@ Find your device's arch with `opkg print-architecture`, then use the matching fe
 | `arm_cortex-a7` / `arm_cortex-a7_neon-vfpv4` | ipq40xx — AR750S Slate, B1300, A1300 |
 | `arm_cortex-a15_neon-vfpv4` | ipq806x — B2200 |
 | `arm_cortex-a9_vfpv3-d16` | mvebu (armada-38x) |
-| `aarch64_cortex-a53` | mt7981 / ipq807x / ipq60xx — Flint, Spitz AX, XE3000 |
+| `aarch64_cortex-a53` / `aarch64_cortex-a53_neon-vfpv4` | mt7981 / ipq807x / ipq60xx — Flint, Spitz AX, XE3000; GL fw 4.8.x reports the `_neon-vfpv4` string on ipq60xx (AXT1800 Slate AX on 4.8.2) |
 
 Every arch feed ships the same GL GUI panel (`gl-sdk4-*`, `Architecture: all`) **plus both a full
-`tailscale` and a size-minimized `tailscale-micro`** — `-micro` is now built for all seven arches,
+`tailscale` and a size-minimized `tailscale-micro`** — `-micro` is now built for all eight arches,
 not just `mips_24kc`. See [Low-resource devices](#low-resource-devices-use-tailscale-micro) for which
 to install.
 
@@ -103,7 +103,7 @@ GL firmware ships opkg with `check_signature` enabled. This feed is **unsigned**
 overlay is too tight for the full build**. RAM is the binding constraint, not flash: full `tailscale`
 links netstack (gVisor userspace TCP/IP) and its RSS can OOM a 128 MB router, whereas a router routes
 subnets and exit-node traffic through the kernel TUN, so `-micro` gives up nothing it needs. `-micro`
-now exists for all seven arches, so this path works on every supported device. Force it with
+now exists for all eight arches, so this path works on every supported device. Force it with
 `sh setup.sh --micro`.
 
 GL models in this class (128 MB RAM or less, small internal flash — `setup.sh` measures your actual
