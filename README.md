@@ -3,8 +3,9 @@
 **Full install + device→arch guide: [INSTALL.md](INSTALL.md)**
 
 Self-hosted opkg feed that restores **Tailscale + the GL.iNet admin-UI Tailscale panel** on
-GL.iNet **GL-E750 / GL-E750V2 (Mudi / Mudi V2)** and other `ath79 / mips_24kc` (QCA95xx) routers,
-after GL.iNet stopped shipping it.
+GL.iNet routers after GL.iNet stopped shipping it, starting with the **GL-E750 / GL-E750V2
+(Mudi / Mudi V2)**. It covers MIPS, 32-bit ARM and ARM64 (`aarch64`) GL routers: see
+[Architectures](#architectures).
 
 Built for **eight** GL architectures (see the table below); GL-E750/E750V2 = QCA9533 / ath79 / `mips_24kc`.
 
@@ -30,9 +31,11 @@ The `tailscale` builds track upstream stable and are rebuilt automatically (see 
 Sizes are approximate; each arch's `Packages` index has the exact versions.
 
 The two `gl-sdk4-*` packages were extracted from GL's own XE3000 firmware image (they are
-architecture-independent shell/Lua/JS — no compiled code) and repackaged for `mips_24kc`.
-The `tailscale` binary is cross-compiled from upstream source (`GOARCH=mips GOMIPS=softfloat`,
-`ts_include_cli`, `-s -w`), the same approach as GL's `small-tailscale` branch.
+architecture-independent shell/Lua/JS, no compiled code) and ship as `Architecture: all` in every
+arch's feed. The `tailscale` binaries are cross-compiled from upstream source as one static Go build
+per instruction set (`GOARCH=mips` and `mipsle` with `GOMIPS=softfloat`, `arm` with `GOARM=7`,
+`arm64`; `CGO_ENABLED=0`, `ts_include_cli`, stripped, `-trimpath`), the same approach as GL's
+`small-tailscale` branch. Arch strings that share an instruction set get the same binary.
 
 ## Architectures
 
@@ -130,9 +133,12 @@ also install to a mounted `sd` dest manually: `opkg install -d sd ...` with an `
 `/etc/opkg.conf`.
 
 ## Verified / not verified
-- Verified: binaries are ELF32 big-endian MIPS32 **soft-float**, run under qemu (`tailscale version`,
-  `up --help`); GUI packages contain no ELF; e750 firmware 4.8.5 has the `oui-httpd`/`menu.d`/`libuci-lua`/
-  `coreutils-timeout` framework the panel needs; served files match their index SHA256.
+- Verified 2026-12-21 (tailscale 1.106.7): the live full and `-micro` binaries for each instruction
+  set (`mips`, `mipsle`, `arm`, `arm64`) are static ELF executables of the right width and byte order,
+  the two MIPS ones with the soft-float ABI, and each prints its version under qemu-user
+  (`tailscale version`).
+- Verified earlier: GUI packages contain no ELF; e750 firmware 4.8.5 has the `oui-httpd`/`menu.d`/
+  `libuci-lua`/`coreutils-timeout` framework the panel needs; served files match their index SHA256.
 - Verified on a GL-MT1300 (GL 4.3.31, OpenWrt 22.03.4, `mipsel_24kc`, 32 MB NOR), 2026-12-21: the
   published `setup.sh` measured `tailscale-micro` at 6,104 KB on the 15,272 KB-free jffs2 overlay,
   installed it with `--force-space` along with both panel packages, and left 9,016 KB free.
