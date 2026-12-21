@@ -5,7 +5,7 @@
 #
 # Usage (on the router, as root):
 #   curl -fsSL https://digitalcybersoft.github.io/glinet-tailscale-feed/setup.sh -o /tmp/setup.sh
-#   sh /tmp/setup.sh --dry-run     # inspect only; changes NOTHING on the device
+#   sh /tmp/setup.sh --dry-run     # inspect only; installs nothing, leaves nothing behind
 #   sh /tmp/setup.sh               # detect arch + space, install full or -micro
 #   sh /tmp/setup.sh --micro       # force the smaller build
 #   sh /tmp/setup.sh --full        # force the full build
@@ -116,9 +116,11 @@ $ARCH_LIST
 Report this arch list on the repo and I'll add a build."
 log "  device arch: $ARCH  ->  $BASE/$ARCH"
 
+# the feed's index, fetched once: the micro probe and measure_kb read it ----------
+PKGS=$(curl -fsSL "$BASE/$ARCH/Packages") || die "could not download $BASE/$ARCH/Packages. Check the router's internet/DNS, then re-run."
 # does this arch ship a -micro build? (all arches ship one; probed, not assumed) --
 MICRO_OK=0
-if curl -fsSL "$BASE/$ARCH/Packages" 2>/dev/null | grep -q '^Package: tailscale-micro$'; then
+if printf '%s\n' "$PKGS" | grep -q '^Package: tailscale-micro$'; then
 	MICRO_OK=1
 fi
 
@@ -155,6 +157,46 @@ ext_report() {
 		}'
 }
 
+# ---- jffs2: what a build really takes ---------------------------------------------
+# Prints the KB the files of package $1 (newest in the feed) take on $MP, found by
+# copying them there and deleting them again, or "nofit" if they don't fit.
+# Returns non-zero if the package can't be found or downloaded.
+measure_kb() {
+	set -- $(printf '%s\n' "$PKGS" | awk -v p="$1" '
+		/^Package: /  { n = $2 }
+		/^Version: /  { v = $2 }
+		/^Filename: / { f = $2 }
+		/^Size: /     { s = $2 }
+		/^$/          { if (n == p) print v, f, s; n = "" }
+		END           { if (n == p) print v, f, s }' \
+		| sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+	[ $# = 3 ] || return 1
+	# jffs2 stores this binary larger than its gzip download (6,104 vs 5,185 KB on
+	# the MT1300), so if the download alone won't fit, skip the test copy.
+	[ "$AVAIL" -ge $(( ($3 + 1023) / 1024 + HEADROOM_KB )) ] || { echo nofit; return 0; }
+	t=$(mktemp -d /tmp/glits.XXXXXX) || return 1
+	m="$MP/.glits-measure.$$"
+	trap 'rm -rf "$t" "$m"; exit 1' HUP INT TERM
+	rc=1
+	if curl -fsSL -o "$t/p.ipk" "$BASE/$ARCH/$2" && tar -xzf "$t/p.ipk" -C "$t" \
+			&& mkdir "$t/d" && tar -xzf "$t/data.tar.gz" -C "$t/d"; then
+		rc=0
+		sync
+		b=$(df -k "$MP" | awk 'NR>=2 && $4 ~ /^[0-9]+$/ {print $4; exit}')
+		if cp -a "$t/d" "$m"; then
+			sync
+			a=$(df -k "$MP" | awk 'NR>=2 && $4 ~ /^[0-9]+$/ {print $4; exit}')
+			echo $((b - a))
+		else
+			echo nofit
+		fi
+	fi
+	rm -rf "$m" "$t"
+	sync
+	trap - HUP INT TERM
+	return $rc
+}
+
 # ---- choose tier ----------------------------------------------------------------
 head_ "Plan"
 TIGHT=0
@@ -187,6 +229,39 @@ elif [ "$MICRO_OK" = 1 ] && [ "$AVAIL" -ge "$NEED_MICRO" ]; then
 	log "  full build will NOT fit; the smaller -micro build fits -> micro"
 else
 	TIER=none
+fi
+
+# jffs2 compresses, so the uncompressed sizes above, and opkg's own check
+# (libopkg/opkg_install.c:223), overstate what a build takes on it: tailscale-micro
+# 1.106.7 mipsel is 15,509 KB uncompressed but took 6,104 KB on a GL-MT1300's jffs2.
+# When the chosen build (or the smallest, if none fits) doesn't fit uncompressed
+# there, measure it, and if it fits, install with --force-space, which disables
+# only that check (opkg_install.c:205).
+FORCE_SPACE=""
+FS=$(awk -v m="$MP" '$2 == m {t = $3} END {print t}' /proc/mounts)
+CAND=$TIER
+if [ "$CAND" = none ]; then
+	if [ "$MICRO_OK" = 1 ]; then CAND=micro; else CAND=full; fi
+fi
+if [ "$CAND" = micro ]; then PKG=tailscale-micro NEED=$NEED_MICRO; else PKG=tailscale NEED=$NEED_FULL; fi
+if [ "$FS" = jffs2 ] && [ "$AVAIL" -lt "$NEED" ]; then
+	log "  $MP is jffs2, which compresses: measuring what $PKG really takes there"
+	log "  (writes it to flash once, then deletes it)"
+	FOOT=$(measure_kb "$PKG") || die "could not download $PKG to measure it. Check the router's internet/DNS, then re-run."
+	if [ "$FOOT" != nofit ] && [ "$AVAIL" -ge $((FOOT + HEADROOM_KB)) ]; then
+		TIER=$CAND FORCE_SPACE=--force-space
+		if [ "$CAND" = full ] && [ "$LOWRAM" = 1 ]; then LOWRAM_NOMICRO=1; fi
+		log "  $PKG takes $FOOT KB there -> $CAND fits. opkg gets --force-space,"
+		log "  because its own check counts the uncompressed size."
+	else
+		if [ "$FOOT" = nofit ]; then
+			log "  $PKG does not fit on $MP even compressed."
+		else
+			log "  $PKG takes $FOOT KB there; with ${HEADROOM_KB} KB headroom that is more than the ${AVAIL} KB free."
+		fi
+		[ -z "$FORCE_TIER" ] || die "the $CAND build does not fit on this device."
+		TIER=none
+	fi
 fi
 
 if [ "$TIER" = none ]; then
@@ -236,10 +311,10 @@ FEED_LINE="src/gz $FEED_NAME $BASE/$ARCH"
 if [ "$TIER" = micro ]; then
 	# Install micro FIRST so gl-sdk4-tailscale's `Depends: tailscale` resolves to
 	# micro's Provides, instead of opkg pulling the full 25 MB `tailscale`.
-	INSTALL_1="install --force-signature tailscale-micro"
+	INSTALL_1="install --force-signature${FORCE_SPACE:+ $FORCE_SPACE} tailscale-micro"
 	INSTALL_2="install --force-signature gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
 else
-	INSTALL_1="install --force-signature tailscale gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
+	INSTALL_1="install --force-signature${FORCE_SPACE:+ $FORCE_SPACE} tailscale gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
 	INSTALL_2=""
 fi
 
