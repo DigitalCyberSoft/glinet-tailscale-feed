@@ -62,25 +62,57 @@ command -v opkg >/dev/null 2>&1 || die "opkg not found -- this is not an OpenWrt
 # unsigned (this one from an earlier run, or another custom feed), which would stop
 # an '&&' chain before the install.
 command -v curl >/dev/null 2>&1 || die "curl not found. Install it: opkg update; opkg install curl"
-if [ "$DRY" = 0 ] && [ "$(id -u)" != 0 ]; then
-	die "run as root (installing packages). Use --dry-run to inspect without root."
+# opkg creates its lock file even for print-architecture, so --dry-run needs root too.
+if [ "$(id -u)" != 0 ]; then
+	die "run as root (opkg needs it, even for --dry-run)."
 fi
+
+# opkg takes an exclusive lockf() on its lock file for EVERY command, even
+# print-architecture, and fails at once if another opkg process holds it
+# (opkg-lede d038e5b, OpenWrt 22.03: libopkg/opkg_conf.c:504). Wait for it rather than read the
+# failure as empty output; a lock that never frees is fatal.
+LOCK_WAIT=120   # seconds
+opkg_() {  # opkg "$@": stdout passes through, stderr is shown once opkg exits
+	w=0
+	while :; do
+		rc=0
+		{ err=$(opkg "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?
+		case "$rc:$err" in
+			0:*) ;;
+			*"Could not lock"*)
+				if [ "$w" -lt "$LOCK_WAIT" ]; then
+					if [ "$w" = 0 ]; then
+						log "  another opkg process holds opkg's lock; waiting up to ${LOCK_WAIT}s for it:"
+						ps | grep '[o]pkg' >&2 || true
+					fi
+					sleep 5; w=$((w + 5)); continue
+				fi
+				printf '%s\n' "$err" >&2
+				die "opkg is still locked after ${LOCK_WAIT}s by the process above. Let it finish or kill it, then re-run." ;;
+		esac
+		[ -z "$err" ] || printf '%s\n' "$err" >&2
+		return "$rc"
+	done
+}
 
 # ---- detect the device architecture that this feed actually serves --------------
 head_ "Architecture"
+ARCH_LIST=$(opkg_ print-architecture) || die "opkg print-architecture failed (see above)."
 ARCH=""
 # opkg print-architecture emits: "arch <name> <priority>"; skip the virtual all/noarch.
-for a in $(opkg print-architecture 2>/dev/null \
+# Only a 404 means this arch has no feed; any other answer is a reachability failure.
+for a in $(printf '%s\n' "$ARCH_LIST" \
 		| awk '$1=="arch" && $2!="all" && $2!="noarch"{print $3":"$2}' \
 		| sort -t: -k1,1 -rn | cut -d: -f2); do
-	if curl -fsIL "$BASE/$a/Packages" >/dev/null 2>&1; then
-		ARCH="$a"
-		break
-	fi
-	log "  (no feed for $a, trying next)"
+	code=$(curl -sIL -o /dev/null -w '%{http_code}' "$BASE/$a/Packages" 2>/dev/null) || code=000
+	case "$code" in
+		2??) ARCH="$a"; break ;;
+		404) log "  (no feed for $a, trying next)" ;;
+		*)   die "could not check $BASE/$a/Packages (HTTP $code; 000 = no connection). Check the router's internet/DNS, then re-run." ;;
+	esac
 done
 [ -n "$ARCH" ] || die "no matching feed for this device. opkg print-architecture reports:
-$(opkg print-architecture)
+$ARCH_LIST
 Report this arch list on the repo and I'll add a build."
 log "  device arch: $ARCH  ->  $BASE/$ARCH"
 
@@ -204,10 +236,10 @@ FEED_LINE="src/gz $FEED_NAME $BASE/$ARCH"
 if [ "$TIER" = micro ]; then
 	# Install micro FIRST so gl-sdk4-tailscale's `Depends: tailscale` resolves to
 	# micro's Provides, instead of opkg pulling the full 25 MB `tailscale`.
-	INSTALL_1="opkg install --force-signature tailscale-micro"
-	INSTALL_2="opkg install --force-signature gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
+	INSTALL_1="install --force-signature tailscale-micro"
+	INSTALL_2="install --force-signature gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
 else
-	INSTALL_1="opkg install --force-signature tailscale gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
+	INSTALL_1="install --force-signature tailscale gl-sdk4-tailscale gl-sdk4-ui-tailscaleview"
 	INSTALL_2=""
 fi
 
@@ -216,8 +248,8 @@ log "  Selected: $TIER"
 log "  Commands:"
 log "    add feed line -> $CUSTOMFEEDS :  $FEED_LINE"
 log "    opkg update --force-signature"
-log "    $INSTALL_1"
-[ -n "$INSTALL_2" ] && log "    $INSTALL_2"
+log "    opkg $INSTALL_1"
+[ -n "$INSTALL_2" ] && log "    opkg $INSTALL_2"
 log "    /etc/init.d/tailscale enable && /etc/init.d/tailscale start"
 log "    /etc/init.d/rpcd restart   # load the panel's rpc handler"
 log "    install /usr/bin/glits-update  (wraps 'opkg update --force-signature')"
@@ -250,7 +282,7 @@ log "  feed line written."
 # the list is really present rather than trusting the exit code. Test the list FILE:
 # `opkg info <pkg>` can never fail here -- GL's opkg exits 0 even for a package no
 # list carries, and on a re-run it matches the already-installed entry anyway.
-opkg update --force-signature || log "  (opkg update reported errors; verifying our feed anyway)"
+opkg_ update --force-signature || log "  (opkg update reported errors; verifying our feed anyway)"
 LISTS_DIR=$(awk '$1=="lists_dir" {print $NF}' /etc/opkg.conf 2>/dev/null) || LISTS_DIR=""
 if [ ! -s "${LISTS_DIR:-/var/opkg-lists}/$FEED_NAME" ]; then
 	die "feed package list not available after update. Check the router's DNS/network
@@ -258,8 +290,8 @@ and that $BASE/$ARCH/Packages is reachable."
 fi
 
 # real install -- do NOT swallow failures; opkg's error is the signal.
-$INSTALL_1
-[ -n "$INSTALL_2" ] && $INSTALL_2
+opkg_ $INSTALL_1
+[ -n "$INSTALL_2" ] && opkg_ $INSTALL_2
 
 /etc/init.d/tailscale enable  2>/dev/null || log "  note: could not enable tailscale service"
 /etc/init.d/tailscale start   2>/dev/null || log "  note: could not start tailscale service"
